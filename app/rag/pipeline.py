@@ -1,8 +1,6 @@
-"""LlamaIndex ingestion pipeline — document loading, splitting, embedding, and
-vector-store persistence.
+"""LlamaIndex 文档摄入管线 — 文档加载、分块、向量化与 ChromaDB 持久化。
 
-Integrates with ChromaDB for persistent storage and supports custom embedding
-base_url via the app config.
+集成 ChromaDB 持久化存储，所有模型通过 API 调用，无需本地 GPU。
 """
 
 import os
@@ -26,7 +24,7 @@ from app.config import settings
 
 
 def _build_embedding():
-    """Build embedding model with custom base_url support."""
+    """构建嵌入模型（API 调用，支持自定义 base_url）。"""
     kwargs = {"model_name": settings.EMBED_MODEL}
     if settings.EMBED_API_KEY:
         kwargs["api_key"] = settings.EMBED_API_KEY
@@ -36,9 +34,9 @@ def _build_embedding():
 
 
 class RAGPipeline:
-    """LlamaIndex-based document ingestion pipeline.
+    """基于 LlamaIndex 的文档摄入管线。
 
-    Flow: files → SimpleDirectoryReader → SentenceSplitter → Embeddings → ChromaDB
+    流程：文件 → SentenceSplitter（分块） → Embeddings（向量化） → ChromaDB（持久化）
     """
 
     def __init__(self):
@@ -48,7 +46,7 @@ class RAGPipeline:
     def _get_or_create_collection(
         self, collection_name: str
     ) -> chromadb.Collection:
-        """Get or create a ChromaDB collection."""
+        """获取或创建 ChromaDB 集合。"""
         os.makedirs(settings.VECTOR_STORE_PATH, exist_ok=True)
         client = chromadb.PersistentClient(path=settings.VECTOR_STORE_PATH)
         return client.get_or_create_collection(collection_name)
@@ -58,40 +56,40 @@ class RAGPipeline:
         file_paths: List[str],
         collection_name: str = "default",
     ) -> dict:
-        """Ingest documents from files into the vector store.
+        """将文件录入向量存储。
 
-        Args:
-            file_paths: List of absolute file paths.
-            collection_name: Target collection name.
+        参数：
+            file_paths: 文件绝对路径列表。
+            collection_name: 目标集合名称。
 
-        Returns:
-            dict with document_count, chunk_count, collection_name.
+        返回：
+            dict: 包含 document_count（文档数）、chunk_count（分块数）、collection_name。
         """
         logger.info(
-            f"Ingesting {len(file_paths)} files into collection '{collection_name}'"
+            f"正在录入 {len(file_paths)} 个文件至集合 '{collection_name}'"
         )
 
-        # 1. Load documents from files
+        # 第一步：加载文档
         documents: List[Document] = []
         for fp in file_paths:
             path = Path(fp)
             if not path.exists():
-                logger.warning(f"File not found, skipping: {fp}")
+                logger.warning(f"文件不存在，跳过: {fp}")
                 continue
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")
                 documents.append(
                     Document(text=text, metadata={"source": str(path.resolve())})
                 )
-                logger.debug(f"Loaded: {path.name}")
+                logger.debug(f"已加载: {path.name}")
             except Exception as e:
-                logger.error(f"Failed to load {fp}: {e}")
+                logger.error(f"加载失败 {fp}: {e}")
 
         if not documents:
-            logger.warning("No valid documents to ingest")
+            logger.warning("没有有效的文档可供录入")
             return {"document_count": 0, "chunk_count": 0, "collection_name": collection_name}
 
-        # 2. Build ingestion pipeline with SentenceSplitter
+        # 第二步：构建摄入管线（分块 + 向量化）
         pipeline = IngestionPipeline(
             transformations=[
                 SentenceSplitter(
@@ -102,11 +100,11 @@ class RAGPipeline:
             ],
         )
 
-        # 3. Run pipeline → chunked + embedded nodes
+        # 第三步：执行管线 → 分块并向量化
         nodes = pipeline.run(documents=documents)
-        logger.info(f"Pipeline produced {len(nodes)} nodes")
+        logger.info(f"管线产出 {len(nodes)} 个节点")
 
-        # 4. Persist to ChromaDB
+        # 第四步：存入 ChromaDB
         chroma_collection = self._get_or_create_collection(collection_name)
         vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
         storage_context = StorageContext.from_defaults(vector_store=vector_store)
@@ -118,8 +116,8 @@ class RAGPipeline:
         )
 
         logger.info(
-            f"Ingestion complete: {len(documents)} docs → {len(nodes)} chunks "
-            f"in collection '{collection_name}'"
+            f"录入完成: {len(documents)} 个文档 → {len(nodes)} 个分块 "
+            f"→ 集合 '{collection_name}'"
         )
 
         return {
@@ -129,7 +127,7 @@ class RAGPipeline:
         }
 
     def get_index(self, collection_name: str = "default") -> VectorStoreIndex:
-        """Load an existing vector store index by collection name."""
+        """按集合名称加载已有的向量存储索引。"""
         chroma_collection = self._get_or_create_collection(collection_name)
         vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
         return VectorStoreIndex.from_vector_store(
@@ -138,5 +136,5 @@ class RAGPipeline:
         )
 
 
-# Singleton
+# 全局单例
 rag_pipeline = RAGPipeline()

@@ -1,7 +1,6 @@
-"""RAG Retriever with API-based re-ranking — no local PyTorch needed.
+"""RAG 检索器 — 基于 API 的重排序，零本地模型依赖。
 
-Re-ranking is done by a small LLM via API with structured output.
-All model calls support custom base_url.
+重排序由小模型通过 API 调用完成，所有模型调用均支持自定义 base_url。
 """
 
 from typing import List
@@ -17,35 +16,41 @@ from app.rag.pipeline import rag_pipeline
 
 
 class RankedDoc(BaseModel):
-    """A single re-ranked document with relevance score."""
-    index: int = Field(description="Original position (0-based)")
-    score: float = Field(description="Relevance score 0.0-1.0")
+    """单个重排序文档及其相关度分数。"""
+    index: int = Field(description="原始位置（从 0 开始）")
+    score: float = Field(description="相关度分数 0.0-1.0")
 
 
 class RerankResult(BaseModel):
-    """Structured reranking output."""
-    ranked: list[RankedDoc] = Field(description="Documents ordered by relevance, best first")
+    """结构化重排序输出。"""
+    ranked: list[RankedDoc] = Field(description="按相关度从高到低排序的文档列表")
 
 
-RERANK_PROMPT = """You are a document relevance judge. Given a user query and {n} candidate documents,
-score each document's relevance to the query on a scale of 0.0 (irrelevant) to 1.0 (perfect match).
+RERANK_PROMPT = """你是一个文档相关性评判专家。给定用户查询和 {n} 篇候选文档，
+请对每篇文档与查询的相关度打分（0.0 = 完全不相关，1.0 = 完全匹配）。
 
-Rank them from most relevant to least relevant. Only include documents with score > 0.1.
+按相关度从高到低排序，只保留分数 > 0.1 的文档。
 
-Query: {query}
+查询：{query}
 
-Documents:
+候选文档：
 {documents}"""
 
 
 class RAGRetriever:
-    """Retrieves top-K documents and re-ranks them via API-based LLM."""
+    """检索 top-K 文档并通过 API 重排序。
+
+    流程：向量检索 → API 小模型重排序 → 返回 Top-N
+    """
 
     def __init__(self):
         self._rerank_model = self._build_rerank_model()
 
     def _build_rerank_model(self) -> ChatOpenAI:
-        """Build a small LLM for API-based re-ranking."""
+        """构建用于 API 重排序的小模型。
+
+        API 端点优先级: RERANK_BASE_URL > SMALL_LLM_BASE_URL > LLM_BASE_URL
+        """
         base_url = settings.RERANK_BASE_URL or settings.SMALL_LLM_BASE_URL or settings.LLM_BASE_URL
         api_key = settings.RERANK_API_KEY or settings.SMALL_LLM_API_KEY or settings.LLM_API_KEY
         model = settings.RERANK_MODEL or settings.SMALL_LLM_MODEL
@@ -58,11 +63,11 @@ class RAGRetriever:
         )
 
     def _rerank_with_llm(self, query: str, nodes: List[NodeWithScore]) -> List[NodeWithScore]:
-        """Use a small LLM to re-rank documents by relevance."""
+        """用小模型通过 API 对文档按相关度重新排序。"""
         if len(nodes) <= 1:
             return nodes
 
-        # Build document list
+        # 构建候选文档列表
         docs_text = []
         for i, node in enumerate(nodes):
             text = node.text if hasattr(node, "text") else str(node)
@@ -75,7 +80,7 @@ class RAGRetriever:
             structured = self._rerank_model.with_structured_output(RerankResult)
             result: RerankResult = structured.invoke(prompt)
 
-            # Reorder nodes according to LLM ranking
+            # 按 LLM 评分重新排序
             ranked = []
             for rd in result.ranked:
                 if rd.index < len(nodes):
@@ -83,11 +88,11 @@ class RAGRetriever:
                     node.score = rd.score
                     ranked.append(node)
 
-            logger.info(f"API rerank: {len(nodes)} → {len(ranked)} nodes")
+            logger.info(f"API 重排序: {len(nodes)} → {len(ranked)} 篇")
             return ranked[:settings.RERANK_TOP_N]
 
         except Exception as e:
-            logger.warning(f"API rerank failed, returning top-K as-is: {e}")
+            logger.warning(f"API 重排序失败，回退到原始排序: {e}")
             return nodes[:settings.RERANK_TOP_N]
 
     def retrieve(
@@ -95,26 +100,26 @@ class RAGRetriever:
         query: str,
         collection_name: str = "default",
     ) -> List[NodeWithScore]:
-        """Retrieve and re-rank relevant documents.
+        """检索并重排序相关文档。
 
-        Steps:
-        1. Load vector store index for the collection
-        2. Retrieve top-K via similarity search
-        3. Re-rank via API-based LLM
-        4. Return re-ranked nodes with scores
+        步骤：
+        1. 加载目标集合的向量存储索引
+        2. 通过相似度检索 top-K 候选文档
+        3. 通过 API 小模型重排序
+        4. 返回带分数的 Top-N 文档
         """
         logger.info(
-            f"Retrieving for query (collection='{collection_name}'): {query[:100]}..."
+            f"检索中 (集合='{collection_name}'): {query[:100]}..."
         )
 
         index: VectorStoreIndex = rag_pipeline.get_index(collection_name)
         retriever = index.as_retriever(similarity_top_k=settings.RAG_TOP_K)
 
-        # Retrieve initial candidates
+        # 初始检索
         nodes = retriever.retrieve(query)
-        logger.debug(f"Initial retrieval: {len(nodes)} nodes")
+        logger.debug(f"初始检索: {len(nodes)} 篇")
 
-        # API-based re-rank
+        # API 重排序
         reranked = self._rerank_with_llm(query, nodes)
 
         return reranked
@@ -124,10 +129,10 @@ class RAGRetriever:
         query: str,
         collection_name: str = "default",
     ) -> tuple[str, list[dict]]:
-        """Retrieve and format as context string + source list.
+        """检索并将结果格式化为上下文字符串 + 来源列表。
 
-        Returns:
-            tuple of (context_string, sources_list)
+        返回：
+            tuple: (上下文字符串, 来源信息列表)
         """
         nodes = self.retrieve(query, collection_name)
 
@@ -149,5 +154,5 @@ class RAGRetriever:
         return context_str, sources
 
 
-# Singleton
+# 全局单例
 rag_retriever = RAGRetriever()

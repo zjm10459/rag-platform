@@ -1,26 +1,25 @@
-"""RetryMiddleware for DeepAgent — exponential-backoff retry on tool-call failures.
+"""RetryMiddleware — 为 DeepAgent 工具调用提供指数退避重试。
 
-Injects retry logic into every tool call via wrap_tool_call.
+通过 wrap_tool_call 钩子注入到每个工具调用中。
 """
 
-import asyncio
 import time
 import random
 from typing import Any
 
-from langchain.agents.middleware import wrap_tool_call, AgentMiddleware
+from langchain.agents.middleware import AgentMiddleware
 from loguru import logger
 
 from app.config import settings
 
 
 class RetryMiddleware(AgentMiddleware):
-    """Retry tool calls with exponential backoff + jitter.
+    """工具调用失败时自动重试，使用指数退避 + 随机抖动。
 
-    Config (from app.config.settings):
-        - RETRY_MAX_ATTEMPTS (default 3)
-        - RETRY_BACKOFF_BASE  (default 2.0) → delay = base^attempt seconds
-        - RETRY_MAX_DELAY     (default 60.0) → cap
+    配置项（来自 app.config.settings）：
+        - RETRY_MAX_ATTEMPTS  （默认 3）    最大重试次数
+        - RETRY_BACKOFF_BASE   （默认 2.0）   退避基数 delay = base^attempt 秒
+        - RETRY_MAX_DELAY      （默认 60.0）  单次最大等待秒数
     """
 
     def __init__(
@@ -35,23 +34,34 @@ class RetryMiddleware(AgentMiddleware):
         self.max_delay = max_delay if max_delay is not None else settings.RETRY_MAX_DELAY
 
     def _compute_delay(self, attempt: int) -> float:
-        """Exponential backoff + jitter."""
+        """计算第 attempt 次重试的等待时间：指数退避 + 30% 随机抖动。"""
         delay = self.backoff_base ** attempt
         delay = min(delay, self.max_delay)
         jitter = random.uniform(0, delay * 0.3)
         return delay + jitter
 
     def before_agent(self, state: dict, runtime: Any) -> dict | None:
-        """Inject retry count into state."""
+        """Agent 启动前注入重试计数器到状态中。"""
         state["_retry_counts"] = {}
-        return None  # state mutated in place via dict key
+        return None
 
     def wrap_tool_call(
         self,
         request: Any,
         handler: callable,
     ) -> Any:
-        """Wrap every tool call with retry logic."""
+        """包装每个工具调用，失败时自动重试。
+
+        参数：
+            request: 工具调用请求（含 name、args 等）。
+            handler: 原始工具执行函数。
+
+        返回：
+            工具执行结果。
+
+        异常：
+            所有重试耗尽后抛出最后一次异常。
+        """
         tool_name = getattr(request, "name", "unknown")
 
         for attempt in range(1, self.max_retries + 1):
@@ -61,7 +71,7 @@ class RetryMiddleware(AgentMiddleware):
                 elapsed = time.monotonic() - start_time
                 if attempt > 1:
                     logger.info(
-                        f"[Retry] Tool '{tool_name}' succeeded on attempt #{attempt} "
+                        f"[重试] 工具 '{tool_name}' 第 {attempt} 次尝试成功 "
                         f"({elapsed:.2f}s)"
                     )
                 return result
@@ -70,13 +80,13 @@ class RetryMiddleware(AgentMiddleware):
                 if attempt < self.max_retries:
                     delay = self._compute_delay(attempt)
                     logger.warning(
-                        f"[Retry] Tool '{tool_name}' failed on attempt #{attempt}/"
-                        f"{self.max_retries}: {exc}. Retrying in {delay:.1f}s..."
+                        f"[重试] 工具 '{tool_name}' 第 {attempt}/{self.max_retries} "
+                        f"次失败: {exc}。{delay:.1f}s 后重试..."
                     )
                     time.sleep(delay)
                 else:
                     logger.error(
-                        f"[Retry] Tool '{tool_name}' exhausted all "
-                        f"{self.max_retries} attempts. Last error: {exc}"
+                        f"[重试] 工具 '{tool_name}' 已耗尽全部 "
+                        f"{self.max_retries} 次重试。最后错误: {exc}"
                     )
                     raise

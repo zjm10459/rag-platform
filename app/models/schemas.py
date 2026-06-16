@@ -1,62 +1,62 @@
-"""Pydantic schemas for API request/response models."""
+"""Pydantic 请求/响应数据模型。"""
 
 from pydantic import BaseModel, Field
 from typing import Optional, List
 
 
-# ── Ingestion ──
+# ── 文档录入 ──
 
 class IngestRequest(BaseModel):
-    """Request to ingest documents into the knowledge base."""
+    """文档录入请求。"""
     file_paths: List[str] = Field(
-        ..., description="List of absolute file paths to ingest"
+        ..., description="要录入的文件绝对路径列表"
     )
     collection_name: str = Field(
-        default="default", description="Vector store collection name"
+        default="default", description="向量存储集合名称"
     )
 
 
 class IngestResponse(BaseModel):
-    """Response after document ingestion."""
-    status: str = Field(..., description="success or error")
+    """文档录入响应。"""
+    status: str = Field(..., description="success 或 error")
     collection_name: str
     document_count: int = 0
     chunk_count: int = 0
     message: str = ""
 
 
-# ── Query ──
+# ── 查询 ──
 
 class Source(BaseModel):
-    """A single source document used in the answer."""
-    content: str = Field(..., description="Snippet of source text")
+    """答案引用的单个来源文档。"""
+    content: str = Field(..., description="来源文本片段")
     metadata: dict = Field(default_factory=dict)
     score: Optional[float] = None
 
 
 class QueryRequest(BaseModel):
-    """Request to query the RAG system."""
-    question: str = Field(..., description="User question")
+    """RAG 查询请求。"""
+    question: str = Field(..., description="用户问题")
     collection_name: str = Field(default="default")
     force_rag: Optional[bool] = Field(
-        default=None, description="Force RAG on/off, None = auto judge"
+        default=None, description="强制开启/关闭 RAG，None 表示自动判断"
     )
 
 
 class QueryResponse(BaseModel):
-    """Response from the RAG system."""
-    answer: str = Field(..., description="LLM answer")
-    rag_used: bool = Field(default=False, description="Whether RAG was triggered")
-    judge_reason: Optional[str] = Field(default="", description="RAG judge reason")
+    """RAG 查询响应。"""
+    answer: str = Field(..., description="LLM 生成的答案")
+    rag_used: bool = Field(default=False, description="是否触发了 RAG 检索")
+    judge_reason: Optional[str] = Field(default="", description="RAG 判断器给出的理由")
     sources: List[Source] = Field(default_factory=list)
     retrieval_count: int = 0
     collection_name: str = "default"
 
 
-# ── Health ──
+# ── 健康检查 ──
 
 class HealthResponse(BaseModel):
-    """Health check response."""
+    """健康检查响应。"""
     status: str  # "healthy" | "degraded" | "unhealthy"
     components: dict = Field(default_factory=dict)
     version: str = "1.0.0"

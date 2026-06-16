@@ -1,9 +1,9 @@
-"""FastAPI entry point — RAG Platform REST API.
+"""FastAPI 入口 — 智能 RAG 平台 REST API。
 
-Endpoints:
-    POST /ingest   – Ingest documents into the knowledge base
-    POST /query    – Query the RAG system
-    GET  /health   – Health check
+端点：
+    POST /ingest   — 文档录入
+    POST /query    — RAG 查询
+    GET  /health   — 健康检查
 """
 
 from contextlib import asynccontextmanager
@@ -25,50 +25,46 @@ from app.rag.pipeline import rag_pipeline
 from app.agent.deep_agent import rag_agent
 
 
-# ── Lifespan ────────────────────────────────────────────────────────────────
+# ── 生命周期 ────────────────────────────────────────────────────────────────
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Startup / shutdown hooks."""
-    logger.info("Starting RAG Platform...")
-    logger.info(f"  LLM: {settings.LLM_MODEL} @ {settings.LLM_BASE_URL}")
-    logger.info(f"  Small LLM: {settings.SMALL_LLM_MODEL}")
-    logger.info(f"  Embed: {settings.EMBED_MODEL}")
-    logger.info(f"  Vector Store: {settings.VECTOR_STORE_PATH}")
-    logger.info(f"  Rerank: {settings.RERANK_MODEL} (top_n={settings.RERANK_TOP_N})")
-    logger.info("  Retry: max={}, backoff={}, max_delay={}s".format(
-        settings.RETRY_MAX_ATTEMPTS,
-        settings.RETRY_BACKOFF_BASE,
-        settings.RETRY_MAX_DELAY,
-    ))
+    """服务启动/关闭钩子。"""
+    logger.info("正在启动 RAG 平台...")
+    logger.info(f"  主模型: {settings.LLM_MODEL} @ {settings.LLM_BASE_URL}")
+    logger.info(f"  判断器: {settings.SMALL_LLM_MODEL}")
+    logger.info(f"  嵌入模型: {settings.EMBED_MODEL}")
+    logger.info(f"  向量存储: {settings.VECTOR_STORE_PATH}")
+    logger.info(f"  重排序: {settings.RERANK_MODEL} (top_n={settings.RERANK_TOP_N})")
+    logger.info(f"  重试配置: 最大{settings.RETRY_MAX_ATTEMPTS}次, "
+                f"退避基数={settings.RETRY_BACKOFF_BASE}, "
+                f"最大延迟={settings.RETRY_MAX_DELAY}s")
     yield
-    logger.info("Shutting down RAG Platform")
+    logger.info("正在关闭 RAG 平台")
 
 
 # ── App ──────────────────────────────────────────────────────────────────────
 
 app = FastAPI(
-    title="Intelligent RAG Platform",
+    title="智能 RAG 平台",
     description=(
-        "Production-grade RAG platform built on DeepAgent + LlamaIndex. "
-        "Features: document ingestion, retrieval with re-ranking, "
-        "RAG Judge gating, retry middleware, custom base_url support."
+        "基于 DeepAgent + LlamaIndex 的生产级 RAG 平台。"
+        "功能：文档录入、语义检索+重排序、RAG 判断器门控、重试中间件、自定义 base_url。"
     ),
     version="1.0.0",
     lifespan=lifespan,
 )
 
 
-# ── Endpoints ────────────────────────────────────────────────────────────────
+# ── 端点 ────────────────────────────────────────────────────────────────────
 
 
 @app.post("/ingest", response_model=IngestResponse)
 async def ingest(request: IngestRequest) -> dict[str, Any]:
-    """Ingest documents into the knowledge base.
+    """录入文档到知识库。
 
-    Loads files, chunks them, generates embeddings, and stores
-    them in ChromaDB for future retrieval.
+    加载文件 → 文本分块 → 生成嵌入向量 → 存入 ChromaDB。
     """
     try:
         result = rag_pipeline.ingest_documents(
@@ -81,23 +77,23 @@ async def ingest(request: IngestRequest) -> dict[str, Any]:
             document_count=result["document_count"],
             chunk_count=result["chunk_count"],
             message=(
-                f"Ingested {result['document_count']} documents "
-                f"→ {result['chunk_count']} chunks"
+                f"已录入 {result['document_count']} 个文档 "
+                f"→ {result['chunk_count']} 个文本块"
             ),
         )
     except Exception as e:
-        logger.exception("Ingestion failed")
+        logger.exception("文档录入失败")
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.post("/query", response_model=QueryResponse)
 async def query(request: QueryRequest) -> QueryResponse:
-    """Query the RAG system.
+    """RAG 查询接口。
 
-    The DeepAgent will:
-    1. Use RAG Judge to decide if retrieval is needed
-    2. If yes: retrieve → re-rank → generate answer with citations
-    3. If no: answer directly
+    DeepAgent 会：
+    1. 用 RAG 判断器决定是否需要检索
+    2. 若需要：检索 → 重排序 → 生成带引用来源的答案
+    3. 若不需要：直接回答
     """
     try:
         result = await rag_agent.ainvoke(
@@ -119,13 +115,13 @@ async def query(request: QueryRequest) -> QueryResponse:
             collection_name=request.collection_name,
         )
     except Exception as e:
-        logger.exception("Query failed")
+        logger.exception("查询失败")
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/health", response_model=HealthResponse)
 async def health() -> HealthResponse:
-    """Health check — reports status of all components."""
+    """健康检查 — 返回各组件状态。"""
     components = {
         "agent": "healthy",
         "vector_store": "healthy",
@@ -140,7 +136,7 @@ async def health() -> HealthResponse:
     return HealthResponse(status="healthy", components=components)
 
 
-# ── Main ─────────────────────────────────────────────────────────────────────
+# ── 入口 ─────────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
     import uvicorn
