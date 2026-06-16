@@ -14,10 +14,14 @@
 
 ## 快速启动
 
-### 1. 安装依赖
+### 1. 安装依赖（使用 uv）
 
 ```bash
-pip install -r requirements.txt
+# 安装 uv（如未安装）
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# 同步依赖
+uv sync
 ```
 
 ### 2. 配置环境变量
